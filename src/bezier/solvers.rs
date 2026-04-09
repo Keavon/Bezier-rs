@@ -1,6 +1,7 @@
 use super::*;
 use crate::polynomial::Polynomial;
 use crate::utils::{TValue, solve_cubic, solve_quadratic};
+use arrayvec::ArrayVec;
 use glam::DMat2;
 use std::ops::Range;
 
@@ -8,10 +9,10 @@ use std::ops::Range;
 impl Bezier {
 	/// Get roots as `[[x], [y]]`.
 	#[must_use]
-	pub fn roots(self) -> [Vec<f64>; 2] {
+	pub fn roots(self) -> [ArrayVec<f64, 3>; 2] {
 		let (x, y) = self.parametric_polynomial();
-		let x = poly_cool::Poly::new(x.coefficients().iter().copied());
-		let y = poly_cool::Poly::new(y.coefficients().iter().copied());
+		let x = poly_cool::Poly::new(*x.coefficients());
+		let y = poly_cool::Poly::new(*y.coefficients());
 		[x.roots_between(0., 1., 1e-8), y.roots_between(0., 1., 1e-8)]
 	}
 
@@ -105,7 +106,7 @@ impl Bezier {
 	/// Find the `t`-value(s) such that the tangent(s) at `t` pass through the specified point.
 	/// <iframe frameBorder="0" width="100%" height="300px" src="https://keavon.github.io/Bezier-rs#bezier/tangents-to-point/solo" title="Tangents to Point Demo"></iframe>
 	#[must_use]
-	pub fn tangents_to_point(self, point: DVec2) -> Vec<f64> {
+	pub fn tangents_to_point(self, point: DVec2) -> ArrayVec<f64, 4> {
 		// We solve deriv(t) * (self(t) - point) = 0. In principle, this is a quintic.
 		// In fact, the highest-order term cancels out so it's at most a quartic.
 		let (mut x, mut y) = self.parametric_polynomial();
@@ -132,7 +133,7 @@ impl Bezier {
 	/// Find the `t`-value(s) such that the normal(s) at `t` pass through the specified point.
 	/// <iframe frameBorder="0" width="100%" height="300px" src="https://keavon.github.io/Bezier-rs#bezier/normals-to-point/solo" title="Normals to Point Demo"></iframe>
 	#[must_use]
-	pub fn normals_to_point(self, point: DVec2) -> Vec<f64> {
+	pub fn normals_to_point(self, point: DVec2) -> ArrayVec<f64, 5> {
 		// We solve deriv(t) dot (self(t) - point) = 0.
 		let (mut x, mut y) = self.parametric_polynomial();
 		let x = x.coefficients_mut();
@@ -170,16 +171,16 @@ impl Bezier {
 
 	/// Returns two lists of `t`-values representing the local extrema of the `x` and `y` parametric curves respectively.
 	/// The local extrema are defined to be points at which the derivative of the curve is equal to zero.
-	fn unrestricted_local_extrema(&self) -> [[Option<f64>; 3]; 2] {
+	fn unrestricted_local_extrema(&self) -> [ArrayVec<f64, 2>; 2] {
 		match self.handles {
-			BezierHandles::Linear => [[None; 3]; 2],
+			BezierHandles::Linear => [ArrayVec::new(), ArrayVec::new()],
 			BezierHandles::Quadratic { handle } => {
 				let d0 = handle - self.start;
 				let d1 = self.end - handle;
 				let dd = d1 - d0;
 				let a = (dd.x != 0.).then(|| -d0.x / dd.x);
 				let b = (dd.y != 0.).then(|| -d0.y / dd.y);
-				[[a, None, None], [b, None, None]]
+				[ArrayVec::from_iter(a), ArrayVec::from_iter(b)]
 			}
 			BezierHandles::Cubic { handle_start, handle_end } => {
 				let d0 = handle_start - self.start;
@@ -201,8 +202,11 @@ impl Bezier {
 	/// Returns two lists of `t`-values representing the local extrema of the `x` and `y` parametric curves respectively.
 	/// The list of `t`-values returned are filtered such that they fall within the range `[0, 1]`.
 	/// <iframe frameBorder="0" width="100%" height="300px" src="https://keavon.github.io/Bezier-rs#bezier/local-extrema/solo" title="Local Extrema Demo"></iframe>
-	pub fn local_extrema(&self) -> [impl Iterator<Item = f64>; 2] {
-		self.unrestricted_local_extrema().map(|t_values| t_values.into_iter().flatten().filter(|&t| t > 0. && t < 1.))
+	pub fn local_extrema(&self) -> [ArrayVec<f64, 2>; 2] {
+		let mut extrema = self.unrestricted_local_extrema();
+		extrema[0].retain(|&mut t| t > 0. && t < 1.);
+		extrema[1].retain(|&mut t| t > 0. && t < 1.);
+		extrema
 	}
 
 	/// Return the min and max corners that represent the bounding box of the curve.
@@ -242,14 +246,14 @@ impl Bezier {
 	}
 
 	/// Returns an `Iterator` containing all possible parametric `t`-values at the given `x`-coordinate.
-	pub fn find_tvalues_for_x(&self, x: f64) -> impl Iterator<Item = f64> + use<> {
+	pub fn find_tvalues_for_x(&self, x: f64) -> ArrayVec<f64, 3> {
 		// Compute the roots of the resulting bezier curve
-		match self.handles {
+		let mut roots = match self.handles {
 			BezierHandles::Linear => {
 				// If the transformed linear bezier is on the x-axis, `a` and `b` will both be zero and `solve_linear` will return no roots
 				let a = self.end.x - self.start.x;
 				let b = self.start.x - x;
-				utils::solve_linear(a, b)
+				ArrayVec::from_iter(utils::solve_linear(a, b))
 			}
 			BezierHandles::Quadratic { handle } => {
 				let a = self.start.x - 2. * handle.x + self.end.x;
@@ -259,7 +263,7 @@ impl Bezier {
 				let discriminant = b * b - 4. * a * c;
 				let two_times_a = 2. * a;
 
-				utils::solve_quadratic(discriminant, two_times_a, b, c)
+				ArrayVec::from_iter(utils::solve_quadratic(discriminant, two_times_a, b, c))
 			}
 			BezierHandles::Cubic { handle_start, handle_end } => {
 				let start_x = self.start.x;
@@ -270,20 +274,19 @@ impl Bezier {
 
 				utils::solve_cubic(a, b, c, d)
 			}
-		}
-		.into_iter()
-		.flatten()
-		.filter(|&t| utils::f64_approximately_in_range(t, 0., 1., MAX_ABSOLUTE_DIFFERENCE))
+		};
+		roots.retain(|&mut t| utils::f64_approximately_in_range(t, 0., 1., MAX_ABSOLUTE_DIFFERENCE));
+		roots
 	}
 
 	// TODO: Use an `impl Iterator` return type instead of a `Vec`
 	/// Returns list of `t`-values representing the inflection points of the curve.
 	/// The inflection points are defined to be points at which the second derivative of the curve is equal to zero.
-	pub fn unrestricted_inflections(&self) -> impl Iterator<Item = f64> {
+	pub fn unrestricted_inflections(&self) -> ArrayVec<f64, 3> {
 		match self.handles {
 			// There exists no inflection points for linear and quadratic beziers.
-			BezierHandles::Linear => [None; 3],
-			BezierHandles::Quadratic { .. } => [None; 3],
+			BezierHandles::Linear => ArrayVec::new_const(),
+			BezierHandles::Quadratic { .. } => ArrayVec::new_const(),
 			BezierHandles::Cubic { .. } => {
 				// Axis align the curve.
 				let translated_bezier = self.translate(-self.start);
@@ -301,21 +304,21 @@ impl Bezier {
 					let z = c - a;
 
 					let discriminant = y * y - 4. * x * z;
-					utils::solve_quadratic(discriminant, 2. * x, y, z)
+					ArrayVec::from_iter(utils::solve_quadratic(discriminant, 2. * x, y, z))
 				} else {
 					unreachable!("shouldn't happen")
 				}
 			}
 		}
-		.into_iter()
-		.flatten()
 	}
 
 	/// Returns list of parametric `t`-values representing the inflection points of the curve.
 	/// The list of `t`-values returned are filtered such that they fall within the range `[0, 1]`.
 	/// <iframe frameBorder="0" width="100%" height="300px" src="https://keavon.github.io/Bezier-rs#bezier/inflections/solo" title="Inflections Demo"></iframe>
-	pub fn inflections(&self) -> Vec<f64> {
-		self.unrestricted_inflections().filter(|&t| t > 0. && t < 1.).collect::<Vec<f64>>()
+	pub fn inflections(&self) -> ArrayVec<f64, 3> {
+		let mut inflections = self.unrestricted_inflections();
+		inflections.retain(|&mut t| t > 0. && t < 1.);
+		inflections
 	}
 
 	/// Implementation of the algorithm to find curve intersections by iterating on bounding boxes.
@@ -400,7 +403,7 @@ impl Bezier {
 		// TODO: Consider using the `intersections_between_vectors_of_curves` helper function here
 		// Otherwise, use bounding box to determine intersections
 		let mut intersection_t_values = self.unfiltered_intersections(other, error);
-		intersection_t_values.sort_by(|a, b| (a[0] + a[1]).partial_cmp(&(b[0] + b[1])).unwrap());
+		intersection_t_values.sort_by(|a, b| (a[0] + a[1]).total_cmp(&(b[0] + b[1])));
 
 		intersection_t_values.iter().fold(Vec::new(), |mut accumulator, t| {
 			if !accumulator.is_empty()
@@ -446,7 +449,7 @@ impl Bezier {
 			// Calculate line's bounding box
 			let [min_corner, max_corner] = other.bounding_box_of_anchors_and_handles();
 
-			return list_intersection_t
+			return list_intersection_t.into_iter()
 				// Accept the t value if it is approximately in [0, 1] and if the corresponding coordinates are within the range of the linear line
 				.filter(|&t| utils::dvec2_approximately_in_range(self.unrestricted_parametric_evaluate(t), min_corner, max_corner, MAX_ABSOLUTE_DIFFERENCE).all())
 				// Ensure the returned value is within the correct range
@@ -461,12 +464,12 @@ impl Bezier {
 
 		// TODO: Consider using the `intersections_between_vectors_of_curves` helper function here
 		// Otherwise, use bounding box to determine intersections
-		self.intersections_between_subcurves(0. ..1., other, 0. ..1., error).to_vec()
+		self.intersections_between_subcurves(0. ..1., other, 0. ..1., error)
 	}
 
 	/// Returns a list of `t` values that correspond to points on this Bezier segment where they intersect with the given line. (`direction_vector` does not need to be normalized.)
 	/// If this needs to be called frequently with a line of the same rotation angle, consider instead using [`Self::line_test_crossings_prerotated`] and moving this function's setup code into your own logic before the repeated call.
-	pub fn line_test_crossings(&self, point_on_line: DVec2, direction_vector: DVec2) -> impl Iterator<Item = f64> + '_ {
+	pub fn line_test_crossings(&self, point_on_line: DVec2, direction_vector: DVec2) -> ArrayVec<f64, 3> {
 		// Rotate the bezier and the line by the angle that the line makes with the x axis
 		let angle = direction_vector.angle_to(DVec2::new(0., 1.));
 		let rotation_matrix = DMat2::from_angle(angle);
@@ -479,7 +482,7 @@ impl Bezier {
 	/// This version of the function is for better performance when calling it frequently without needing to change the rotation between each call.
 	/// If that isn't important, use [`Self::line_test_crossings`] which wraps this and provides an easier interface by taking a line rotation vector.
 	/// Instead, this version requires a rotation matrix for the line's rotation and a version of this Bezier segment that has had its rotation already applied.
-	pub fn line_test_crossings_prerotated(&self, point_on_line: DVec2, rotation_matrix: DMat2, rotated_bezier: Self) -> impl Iterator<Item = f64> + '_ {
+	pub fn line_test_crossings_prerotated(&self, point_on_line: DVec2, rotation_matrix: DMat2, rotated_bezier: Self) -> ArrayVec<f64, 3> {
 		// Translate the bezier such that the line becomes aligned on top of the x-axis
 		let vertical_distance = (rotation_matrix.x_axis.x * point_on_line.x) + (rotation_matrix.y_axis.x * point_on_line.y);
 		let translated_bezier = rotated_bezier.translate(DVec2::new(-vertical_distance, 0.));
@@ -490,7 +493,7 @@ impl Bezier {
 
 	/// Returns a list of `t` values that correspond to points on this Bezier segment where they intersect with the given ray. (`ray_direction` does not need to be normalized.)
 	/// If this needs to be called frequently with a ray of the same rotation angle, consider instead using [`Self::ray_test_crossings_prerotated`] and moving this function's setup code into your own logic before the repeated call.
-	pub fn ray_test_crossings(&self, ray_start: DVec2, ray_direction: DVec2) -> impl Iterator<Item = f64> + '_ {
+	pub fn ray_test_crossings(&self, ray_start: DVec2, ray_direction: DVec2) -> ArrayVec<f64, 3> {
 		// Rotate the bezier and the line by the angle that the line makes with the x axis
 		let angle = ray_direction.angle_to(DVec2::new(0., 1.));
 		let rotation_matrix = DMat2::from_angle(angle);
@@ -503,18 +506,19 @@ impl Bezier {
 	/// This version of the function is for better performance when calling it frequently without needing to change the rotation between each call.
 	/// If that isn't important, use [`Self::ray_test_crossings`] which wraps this and provides an easier interface by taking a ray direction vector.
 	/// Instead, this version requires a rotation matrix for the ray's rotation and a version of this Bezier segment that has had its rotation already applied.
-	pub fn ray_test_crossings_prerotated(&self, ray_start: DVec2, rotation_matrix: DMat2, rotated_bezier: Self) -> impl Iterator<Item = f64> + '_ {
+	pub fn ray_test_crossings_prerotated(&self, ray_start: DVec2, rotation_matrix: DMat2, rotated_bezier: Self) -> ArrayVec<f64, 3> {
 		// Intersection t-values include those beyond the [0-1] range where the segment's ends extend through the X-axis
-		let intersection_t_values_on_rotated_bezier = self.line_test_crossings_prerotated(ray_start, rotation_matrix, rotated_bezier);
+		let mut intersection_t_values_on_rotated_bezier = self.line_test_crossings_prerotated(ray_start, rotation_matrix, rotated_bezier);
+
+		// Accept the t value if it is approximately in [0, 1] and if the corresponding coordinates are within the range of the linear line
+		intersection_t_values_on_rotated_bezier.retain(|&mut t| {
+			let point = self.unrestricted_parametric_evaluate(t);
+			// Ensure the returned value is within the correct range
+			let in_bounds = point.cmpge(ray_start) | utils::dvec2_compare(point, ray_start, MAX_ABSOLUTE_DIFFERENCE);
+			in_bounds.x && in_bounds.y
+		});
 
 		intersection_t_values_on_rotated_bezier
-			// Accept the t value if it is approximately in [0, 1] and if the corresponding coordinates are within the range of the linear line
-			.filter(move |&t| {
-				let point = self.unrestricted_parametric_evaluate(t);
-				// Ensure the returned value is within the correct range
-				let in_bounds = point.cmpge(ray_start) | utils::dvec2_compare(point, ray_start, MAX_ABSOLUTE_DIFFERENCE);
-				in_bounds.x && in_bounds.y
-			})
 	}
 
 	/// Helper function to compute intersections between lists of subcurves.
@@ -571,7 +575,7 @@ impl Bezier {
 	/// - `minimum_separation` - The minimum difference between adjacent `t` values in sorted order
 	pub fn self_intersections(&self, error: Option<f64>, minimum_separation: Option<f64>) -> Vec<[f64; 2]> {
 		let mut intersection_t_values = self.unfiltered_self_intersections(error);
-		intersection_t_values.sort_by(|a, b| (a[0] + a[1]).partial_cmp(&(b[0] + b[1])).unwrap());
+		intersection_t_values.sort_by(|a, b| (a[0] + a[1]).total_cmp(&(b[0] + b[1])));
 
 		intersection_t_values.iter().fold(Vec::new(), |mut accumulator, t| {
 			if !accumulator.is_empty()
@@ -658,7 +662,7 @@ impl Bezier {
 
 				let discriminant = b * b - 4. * a * c;
 				let two_times_a = 2. * a;
-				for t in solve_quadratic(discriminant, two_times_a, b, c).into_iter().flatten() {
+				for t in solve_quadratic(discriminant, two_times_a, b, c) {
 					if (0.0..=1.).contains(&t) {
 						let x = self.evaluate(TValue::Parametric(t)).x;
 						if target_point.x >= x {
@@ -681,7 +685,7 @@ impl Bezier {
 				let b = 3. * (p2.y - 2. * p1.y + self.start.y);
 				let c = 3. * (p1.y - self.start.y);
 				let d = self.start.y - target_point.y;
-				for t in solve_cubic(a, b, c, d).into_iter().flatten() {
+				for t in solve_cubic(a, b, c, d) {
 					if (0.0..=1.).contains(&t) {
 						let x = self.evaluate(TValue::Parametric(t)).x;
 						if target_point.x >= x {
@@ -700,23 +704,18 @@ impl Bezier {
 	///
 	/// Cast a ray to the left and count intersections.
 	pub fn winding(&self, target_point: DVec2) -> i32 {
-		let [x_extrema_t, y_extrema_t] = self.unrestricted_local_extrema();
-		let mut x_extrema_t = x_extrema_t.map(|t| t.filter(|&t| t > 0. && t < 1.));
-		let mut y_extrema_t = y_extrema_t.map(|t| t.filter(|&t| t > 0. && t < 1.));
+		let [mut x_extrema_t, mut y_extrema_t] = self.unrestricted_local_extrema();
+		x_extrema_t.retain(|&mut t| t > 0. && t < 1.);
+		y_extrema_t.retain(|&mut t| t > 0. && t < 1.);
 
 		let mut results = [None; 8];
 		results[7] = Some(1.);
 		for i in (0..7).rev() {
-			let Some(min) = x_extrema_t.iter_mut().chain(y_extrema_t.iter_mut()).max_by(|a, b| a.partial_cmp(b).unwrap()) else {
+			let Some(min) = x_extrema_t.iter_mut().chain(&mut y_extrema_t.iter_mut()).max_by(|a, b| a.total_cmp(b)) else {
 				results[i] = Some(0.);
 				break;
 			};
-			if let Some(value) = min.take() {
-				results[i] = Some(value);
-			} else {
-				results[i] = Some(0.);
-				break;
-			}
+			results[i] = Some(*min);
 		}
 		results
 			.windows(2)
@@ -901,8 +900,8 @@ mod tests {
 		// Linear bezier cannot have extrema
 		let line = Bezier::from_linear_dvec2(DVec2::new(10., 10.), DVec2::new(50., 50.));
 		let [x_extrema, y_extrema] = line.local_extrema();
-		assert_eq!(y_extrema.count(), 0);
-		assert_eq!(x_extrema.count(), 0);
+		assert_eq!(y_extrema.into_iter().count(), 0);
+		assert_eq!(x_extrema.into_iter().count(), 0);
 	}
 
 	#[test]
@@ -910,26 +909,26 @@ mod tests {
 		// Test with no x-extrema, no y-extrema
 		let bezier1 = Bezier::from_quadratic_coordinates(40., 35., 149., 54., 155., 170.);
 		let [x_extrema1, y_extrema1] = bezier1.local_extrema();
-		assert_eq!(x_extrema1.count(), 0);
-		assert_eq!(y_extrema1.count(), 0);
+		assert_eq!(x_extrema1.into_iter().count(), 0);
+		assert_eq!(y_extrema1.into_iter().count(), 0);
 
 		// Test with 1 x-extrema, no y-extrema
 		let bezier2 = Bezier::from_quadratic_coordinates(45., 30., 170., 90., 45., 150.);
 		let [x_extrema2, y_extrema2] = bezier2.local_extrema();
-		assert_eq!(x_extrema2.count(), 1);
-		assert_eq!(y_extrema2.count(), 0);
+		assert_eq!(x_extrema2.into_iter().count(), 1);
+		assert_eq!(y_extrema2.into_iter().count(), 0);
 
 		// Test with no x-extrema, 1 y-extrema
 		let bezier3 = Bezier::from_quadratic_coordinates(30., 130., 100., 25., 150., 130.);
 		let [x_extrema3, y_extrema3] = bezier3.local_extrema();
-		assert_eq!(x_extrema3.count(), 0);
-		assert_eq!(y_extrema3.count(), 1);
+		assert_eq!(x_extrema3.into_iter().count(), 0);
+		assert_eq!(y_extrema3.into_iter().count(), 1);
 
 		// Test with 1 x-extrema, 1 y-extrema
 		let bezier4 = Bezier::from_quadratic_coordinates(50., 70., 170., 35., 60., 150.);
 		let [x_extrema4, y_extrema4] = bezier4.local_extrema();
-		assert_eq!(x_extrema4.count(), 1);
-		assert_eq!(y_extrema4.count(), 1);
+		assert_eq!(x_extrema4.into_iter().count(), 1);
+		assert_eq!(y_extrema4.into_iter().count(), 1);
 	}
 
 	#[test]
@@ -937,44 +936,44 @@ mod tests {
 		// 0 x-extrema, 0 y-extrema
 		let bezier1 = Bezier::from_cubic_coordinates(100., 105., 250., 250., 110., 150., 260., 260.);
 		let [x_extrema1, y_extrema1] = bezier1.local_extrema();
-		assert_eq!(x_extrema1.count(), 0);
-		assert_eq!(y_extrema1.count(), 0);
+		assert_eq!(x_extrema1.into_iter().count(), 0);
+		assert_eq!(y_extrema1.into_iter().count(), 0);
 
 		// 1 x-extrema, 0 y-extrema
 		let bezier2 = Bezier::from_cubic_coordinates(55., 145., 40., 40., 110., 110., 180., 40.);
 		let [x_extrema2, y_extrema2] = bezier2.local_extrema();
-		assert_eq!(x_extrema2.count(), 1);
-		assert_eq!(y_extrema2.count(), 0);
+		assert_eq!(x_extrema2.into_iter().count(), 1);
+		assert_eq!(y_extrema2.into_iter().count(), 0);
 
 		// 1 x-extrema, 1 y-extrema
 		let bezier3 = Bezier::from_cubic_coordinates(100., 105., 170., 10., 25., 20., 20., 120.);
 		let [x_extrema3, y_extrema3] = bezier3.local_extrema();
-		assert_eq!(x_extrema3.count(), 1);
-		assert_eq!(y_extrema3.count(), 1);
+		assert_eq!(x_extrema3.into_iter().count(), 1);
+		assert_eq!(y_extrema3.into_iter().count(), 1);
 
 		// 1 x-extrema, 2 y-extrema
 		let bezier4 = Bezier::from_cubic_coordinates(50., 90., 120., 16., 150., 190., 45., 150.);
 		let [x_extrema4, y_extrema4] = bezier4.local_extrema();
-		assert_eq!(x_extrema4.count(), 1);
-		assert_eq!(y_extrema4.count(), 2);
+		assert_eq!(x_extrema4.into_iter().count(), 1);
+		assert_eq!(y_extrema4.into_iter().count(), 2);
 
 		// 2 x-extrema, 0 y-extrema
 		let bezier5 = Bezier::from_cubic_coordinates(40., 170., 150., 160., 10., 10., 170., 10.);
 		let [x_extrema5, y_extrema5] = bezier5.local_extrema();
-		assert_eq!(x_extrema5.count(), 2);
-		assert_eq!(y_extrema5.count(), 0);
+		assert_eq!(x_extrema5.into_iter().count(), 2);
+		assert_eq!(y_extrema5.into_iter().count(), 0);
 
 		// 2 x-extrema, 1 y-extrema
 		let bezier6 = Bezier::from_cubic_coordinates(40., 170., 150., 160., 10., 10., 160., 45.);
 		let [x_extrema6, y_extrema6] = bezier6.local_extrema();
-		assert_eq!(x_extrema6.count(), 2);
-		assert_eq!(y_extrema6.count(), 1);
+		assert_eq!(x_extrema6.into_iter().count(), 2);
+		assert_eq!(y_extrema6.into_iter().count(), 1);
 
 		// 2 x-extrema, 2 y-extrema
 		let bezier7 = Bezier::from_cubic_coordinates(46., 60., 140., 10., 50., 160., 120., 120.);
 		let [x_extrema7, y_extrema7] = bezier7.local_extrema();
-		assert_eq!(x_extrema7.count(), 2);
-		assert_eq!(y_extrema7.count(), 2);
+		assert_eq!(x_extrema7.into_iter().count(), 2);
+		assert_eq!(y_extrema7.into_iter().count(), 2);
 	}
 
 	#[test]
@@ -1036,6 +1035,7 @@ mod tests {
 		for Assertion { bezier, x, ys } in assertions {
 			let mut got: Vec<f64> = bezier
 				.find_tvalues_for_x(x)
+				.into_iter()
 				.map(|t| bezier.evaluate(TValue::Parametric(t)))
 				.inspect(|p| assert!((p.x - x).abs() < 1e-4, "wrong x-coordinate, got {} expected {x}", p.x))
 				.map(|p| p.y)

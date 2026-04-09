@@ -156,7 +156,7 @@ impl Bezier {
 	pub(crate) fn get_extrema_t_list(&self) -> Vec<f64> {
 		let mut extrema = self.local_extrema().into_iter().flatten().collect::<Vec<f64>>();
 		extrema.append(&mut vec![0., 1.]);
-		extrema.sort_by(|ex1, ex2| ex1.partial_cmp(ex2).unwrap());
+		extrema.sort_by(|ex1, ex2| ex1.total_cmp(ex2));
 		extrema.dedup();
 		extrema
 	}
@@ -176,7 +176,7 @@ impl Bezier {
 
 		let mut extrema = self.get_extrema_t_list();
 		if let BezierHandles::Cubic { handle_start: _, handle_end: _ } = self.handles {
-			extrema.append(&mut self.inflections());
+			extrema.extend(self.inflections());
 			extrema.sort_by(|ex1, ex2| ex1.partial_cmp(ex2).unwrap());
 		}
 

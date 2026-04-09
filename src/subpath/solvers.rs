@@ -48,7 +48,7 @@ impl<PointId: crate::Identifier> Subpath<PointId> {
 	/// Returns how many times a given ray intersects with this subpath. (`ray_direction` does not need to be normalized.)
 	/// If this needs to be called frequently with a ray of the same rotation angle, consider instead using [`Self::ray_test_crossings_count_prerotated`].
 	pub fn ray_test_crossings_count(&self, ray_start: DVec2, ray_direction: DVec2) -> usize {
-		self.iter().map(|bezier| bezier.ray_test_crossings(ray_start, ray_direction).count()).sum()
+		self.iter().map(|bezier| bezier.ray_test_crossings(ray_start, ray_direction).into_iter().count()).sum()
 	}
 
 	/// Returns how many times a given ray intersects with this subpath. (`ray_direction` does not need to be normalized.)
@@ -58,7 +58,7 @@ impl<PointId: crate::Identifier> Subpath<PointId> {
 	pub fn ray_test_crossings_count_prerotated(&self, ray_start: DVec2, rotation_matrix: DMat2, rotated_subpath: &Self) -> usize {
 		self.iter()
 			.zip(rotated_subpath.iter())
-			.map(|(bezier, rotated_bezier)| bezier.ray_test_crossings_prerotated(ray_start, rotation_matrix, rotated_bezier).count())
+			.map(|(bezier, rotated_bezier)| bezier.ray_test_crossings_prerotated(ray_start, rotation_matrix, rotated_bezier).into_iter().count())
 			.sum()
 	}
 
@@ -204,13 +204,13 @@ impl<PointId: crate::Identifier> Subpath<PointId> {
 			}
 
 			// Original rotation axis
-			if bezier.line_test_crossings_prerotated(corner1, DMat2::IDENTITY, bezier).any(|intersection_point| {
+			if bezier.line_test_crossings_prerotated(corner1, DMat2::IDENTITY, bezier).into_iter().any(|intersection_point| {
 				let (_, y) = bezier.unrestricted_parametric_evaluate(intersection_point).into();
 				y >= corner1.y && y <= corner2.y
 			}) {
 				return true;
 			}
-			if bezier.line_test_crossings_prerotated(corner2, DMat2::IDENTITY, bezier).any(|intersection_point| {
+			if bezier.line_test_crossings_prerotated(corner2, DMat2::IDENTITY, bezier).into_iter().any(|intersection_point| {
 				let (_, y) = bezier.unrestricted_parametric_evaluate(intersection_point).into();
 				y >= corner1.y && y <= corner2.y
 			}) {
@@ -219,13 +219,13 @@ impl<PointId: crate::Identifier> Subpath<PointId> {
 
 			// Perpendicular to original rotation axis
 			let rotated_bezier = bezier.apply_transformation(rotate_by_90deg);
-			if bezier.line_test_crossings_prerotated(corner1, DMat2::IDENTITY, rotated_bezier).any(|intersection_point| {
+			if bezier.line_test_crossings_prerotated(corner1, DMat2::IDENTITY, rotated_bezier).into_iter().any(|intersection_point| {
 				let (x, _) = bezier.unrestricted_parametric_evaluate(intersection_point).into();
 				x >= corner1.x && x <= corner2.x
 			}) {
 				return true;
 			}
-			if bezier.line_test_crossings_prerotated(corner2, DMat2::IDENTITY, rotated_bezier).any(|intersection_point| {
+			if bezier.line_test_crossings_prerotated(corner2, DMat2::IDENTITY, rotated_bezier).into_iter().any(|intersection_point| {
 				let (x, _) = bezier.unrestricted_parametric_evaluate(intersection_point).into();
 				x >= corner1.x && x <= corner2.x
 			}) {
@@ -301,8 +301,8 @@ impl<PointId: crate::Identifier> Subpath<PointId> {
 		self.iter().enumerate().fold([Vec::new(), Vec::new()], |mut acc, elem| {
 			let [x, y] = elem.1.local_extrema();
 			// Convert t-values of bezier curve to t-values of subpath
-			acc[0].extend(x.map(|t| ((elem.0 as f64) + t) / number_of_curves).collect::<Vec<f64>>());
-			acc[1].extend(y.map(|t| ((elem.0 as f64) + t) / number_of_curves).collect::<Vec<f64>>());
+			acc[0].extend(x.into_iter().map(|t| ((elem.0 as f64) + t) / number_of_curves).collect::<Vec<f64>>());
+			acc[1].extend(y.into_iter().map(|t| ((elem.0 as f64) + t) / number_of_curves).collect::<Vec<f64>>());
 			acc
 		})
 	}

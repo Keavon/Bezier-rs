@@ -1,5 +1,6 @@
 use crate::consts::{MAX_ABSOLUTE_DIFFERENCE, STRICT_MAX_ABSOLUTE_DIFFERENCE};
 use crate::{ManipulatorGroup, Subpath};
+use arrayvec::ArrayVec;
 use glam::{BVec2, DMat2, DVec2};
 use std::fmt::Write;
 
@@ -91,38 +92,37 @@ pub fn compute_abc_for_cubic_through_points(start_point: DVec2, point_on_curve: 
 }
 
 /// Find the roots of the linear equation `ax + b`.
-pub fn solve_linear(a: f64, b: f64) -> [Option<f64>; 3] {
+pub fn solve_linear(a: f64, b: f64) -> Option<f64> {
 	// There exist roots when `a` is not 0
-	if a.abs() > MAX_ABSOLUTE_DIFFERENCE { [Some(-b / a), None, None] } else { [None; 3] }
+	if a.abs() > MAX_ABSOLUTE_DIFFERENCE { Some(-b / a) } else { None }
 }
 
 /// Find the roots of the linear equation `ax^2 + bx + c`.
 /// Precompute the `discriminant` (`b^2 - 4ac`) and `two_times_a` arguments prior to calling this function for efficiency purposes.
-pub fn solve_quadratic(discriminant: f64, two_times_a: f64, b: f64, c: f64) -> [Option<f64>; 3] {
-	let mut roots = [None; 3];
+pub fn solve_quadratic(discriminant: f64, two_times_a: f64, b: f64, c: f64) -> ArrayVec<f64, 2> {
 	if two_times_a.abs() <= STRICT_MAX_ABSOLUTE_DIFFERENCE {
-		roots = solve_linear(b, c);
+		ArrayVec::from_iter(solve_linear(b, c))
 	} else if discriminant.abs() <= STRICT_MAX_ABSOLUTE_DIFFERENCE {
-		roots[0] = Some(-b / (two_times_a));
+		ArrayVec::from_iter([-b / (two_times_a)])
 	} else if discriminant > 0. {
 		let root_discriminant = discriminant.sqrt();
-		roots[0] = Some((-b + root_discriminant) / (two_times_a));
-		roots[1] = Some((-b - root_discriminant) / (two_times_a));
+		ArrayVec::from_iter([(-b + root_discriminant) / two_times_a, (-b - root_discriminant) / two_times_a])
+	} else {
+		ArrayVec::new_const()
 	}
-	roots
 }
 
 // TODO: Use an `impl Iterator` return type instead of a `Vec`
 /// Solve a cubic of the form `ax^3 + bx^2 + ct + d`.
-pub fn solve_cubic(a: f64, b: f64, c: f64, d: f64) -> [Option<f64>; 3] {
+pub fn solve_cubic(a: f64, b: f64, c: f64, d: f64) -> ArrayVec<f64, 3> {
 	if a.abs() <= STRICT_MAX_ABSOLUTE_DIFFERENCE {
 		if b.abs() <= STRICT_MAX_ABSOLUTE_DIFFERENCE {
 			// If both a and b are approximately 0, treat as a linear problem
-			solve_linear(c, d)
+			ArrayVec::from_iter(solve_linear(c, d))
 		} else {
 			// If a is approximately 0, treat as a quadratic problem
 			let discriminant = c * c - 4. * b * d;
-			solve_quadratic(discriminant, 2. * b, c, d)
+			ArrayVec::from_iter(solve_quadratic(discriminant, 2. * b, c, d))
 		}
 	} else {
 		// https://momentsingraphics.de/CubicRoots.html
@@ -133,7 +133,7 @@ pub fn solve_cubic(a: f64, b: f64, c: f64, d: f64) -> [Option<f64>; 3] {
 		let scaled_c0 = d * d_recip;
 		if !(scaled_c0.is_finite() && scaled_c1.is_finite() && scaled_c2.is_finite()) {
 			// cubic coefficient is zero or nearly so.
-			return solve_quadratic(c * c - 4. * b * d, 2. * b, c, d);
+			return ArrayVec::from_iter(solve_quadratic(c * c - 4. * b * d, 2. * b, c, d));
 		}
 		let (c0, c1, c2) = (scaled_c0, scaled_c1, scaled_c2);
 		// (d0, d1, d2) is called "Delta" in article
@@ -148,10 +148,12 @@ pub fn solve_cubic(a: f64, b: f64, c: f64, d: f64) -> [Option<f64>; 3] {
 			let sq = (-0.25 * d).sqrt();
 			let r = -0.5 * de;
 			let t1 = (r + sq).cbrt() + (r - sq).cbrt();
-			[Some(t1 - c2), None, None]
+			ArrayVec::from_iter([t1 - c2])
 		} else if d == 0. {
 			let t1 = (-d0).sqrt().copysign(de);
-			[Some(t1 - c2), Some(-2. * t1 - c2).filter(|&a| a != t1 - c2), None]
+			let a = t1 - c2;
+			let b = -2. * t1 - c2;
+			if b == a { ArrayVec::from_iter([a]) } else { ArrayVec::from_iter([a, b]) }
 		} else {
 			let th = d.sqrt().atan2(-de) * ONETHIRD;
 			// (th_cos, th_sin) is called "CubicRoot"
@@ -162,7 +164,7 @@ pub fn solve_cubic(a: f64, b: f64, c: f64, d: f64) -> [Option<f64>; 3] {
 			let r1 = 0.5 * (-th_cos + ss3);
 			let r2 = 0.5 * (-th_cos - ss3);
 			let t = 2. * (-d0).sqrt();
-			[Some(t.mul_add(r0, -c2)), Some(t.mul_add(r1, -c2)), Some(t.mul_add(r2, -c2))]
+			ArrayVec::from_iter([t.mul_add(r0, -c2), t.mul_add(r1, -c2), t.mul_add(r2, -c2)])
 		}
 	}
 }
@@ -313,9 +315,10 @@ mod tests {
 		a.len() == b.len() && a.into_iter().zip(b).all(|(a, b)| f64_compare(a, b, max_abs_diff))
 	}
 
-	fn collect_roots(mut roots: [Option<f64>; 3]) -> Vec<f64> {
-		roots.sort_unstable_by(|a, b| a.partial_cmp(b).unwrap());
-		roots.into_iter().flatten().collect()
+	fn collect_roots(roots: impl IntoIterator<Item = f64>) -> Vec<f64> {
+		let mut roots: Vec<f64> = roots.into_iter().collect();
+		roots.sort_unstable_by(|a, b| a.total_cmp(b));
+		roots.to_vec()
 	}
 
 	#[test]
